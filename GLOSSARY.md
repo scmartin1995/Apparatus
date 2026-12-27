@@ -61,6 +61,16 @@ A Substitution the user marks to carry forward, so it also stands in for the
 prescribed Movement in future Sessions of the same Day.
 _Avoid_: saved substitution, program edit, override
 
+**Addition**:
+A Movement the user adds to a Section during a Session, on top of what the Day
+prescribes, for that Session only.
+_Avoid_: extra, bonus, custom movement
+
+**Permanent Addition**:
+An Addition that also appears in future Sessions of the same Day. Marked during
+a Session, kept from its Summary, or made from the Program view.
+_Avoid_: program edit, saved addition
+
 ### Measurement
 
 **Baseline**:

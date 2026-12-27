@@ -454,6 +454,14 @@ body.session-active .main-content { padding-bottom: 10rem; }
 .sub-marker-badge { font-family: var(--font-h); font-weight: 700; font-size: 0.625rem; text-transform: uppercase; letter-spacing: 0.15em; background: color-mix(in srgb, var(--c-secondary) 8%, transparent); border: 1px solid color-mix(in srgb, var(--c-secondary) 25%, transparent); color: var(--c-secondary); padding: 3px 8px; border-radius: 4px; }
 .sub-marker-label { font-family: var(--font-b); font-size: 0.625rem; color: var(--c-on-surface-v); }
 .sub-marker-label strong { color: var(--c-on-surface); font-weight: 600; }
+.add-movement-btn { width: 100%; min-height: 44px; margin-top: 12px; display: flex; align-items: center; justify-content: center; gap: 6px; border: 1px dashed color-mix(in srgb, var(--c-outline-v) 60%, transparent); border-radius: var(--r-md); background: none; color: var(--c-on-surface-v); font-family: var(--font-h); font-weight: 700; font-size: 0.6875rem; text-transform: uppercase; letter-spacing: 0.15em; cursor: pointer; transition: border-color 0.2s, color 0.2s; }
+.add-movement-btn:hover { border-color: var(--c-secondary); color: var(--c-secondary); }
+.add-movement-btn .mi { font-size: 1rem; }
+#addSectionField { position: relative; margin-bottom: 1rem; }
+#addSectionField .input-field { padding-right: 2.75rem; }
+#addSectionField .mi { position: absolute; right: 0.875rem; bottom: 0.875rem; color: var(--c-on-surface-v); pointer-events: none; }
+#addMovementModal .modal-card { max-height: 100%; overflow-y: auto; }
+#addMovementModal .btn-ghost + .btn-ghost { margin-top: 0.75rem; }
 .prog-sub-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin: 0 0 8px 0; padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, var(--c-secondary) 5%, transparent); border: 1px solid color-mix(in srgb, var(--c-secondary) 18%, transparent); }
 .prog-sub-row .sub-marker { margin-bottom: 0; flex: 1 1 60%; min-width: 0; }
 .prog-sub-revert { font-family: var(--font-h); font-weight: 700; font-size: 0.625rem; text-transform: uppercase; letter-spacing: 0.12em; background: none; border: 1px solid color-mix(in srgb, var(--c-outline-v) 20%, transparent); color: var(--c-on-surface); padding: 8px 12px; min-height: 36px; border-radius: 6px; cursor: pointer; flex: 0 0 auto; }
@@ -837,6 +845,30 @@ body.session-active .bottomnav { display: none; }
   </div>
 </div>
 
+<!-- ADD MOVEMENT -->
+<div class="modal-overlay" id="addMovementModal">
+  <div class="modal-card">
+    <div class="modal-header">
+      <span class="modal-eyebrow" id="addEyebrow">Add Movement</span>
+      <button id="addCancelBtn" class="modal-close" aria-label="Close"><span class="mi mi-sm" aria-hidden="true">close</span></button>
+    </div>
+    <div class="modal-lift-name" id="addWhere"></div>
+    <div id="addSectionField"><label class="input-label" for="addSectionInput">Section</label><select id="addSectionInput" class="input-field input-field-text"></select><span class="mi" aria-hidden="true">expand_more</span></div>
+    <label class="input-label" for="addNameInput">Movement</label>
+    <input id="addNameInput" type="text" class="input-field input-field-text" placeholder="What you are adding" maxlength="60" autocomplete="off" autocapitalize="words" spellcheck="false"/>
+    <div class="modal-inputs sub-scheme" id="addSchemeRow">
+      <div id="addSetsField"><label class="input-label" for="addSetsInput">Sets</label><input id="addSetsInput" type="number" inputmode="numeric" min="1" max="12" class="input-field input-field-sm"/></div>
+      <div><label class="input-label" for="addRepLowInput">Rep Low</label><input id="addRepLowInput" type="number" inputmode="numeric" min="1" class="input-field input-field-sm"/></div>
+      <div><label class="input-label" for="addRepHighInput">Rep High</label><input id="addRepHighInput" type="number" inputmode="numeric" min="1" class="input-field input-field-sm"/></div>
+    </div>
+    <label class="sub-permanent" id="addPermanentField" for="addPermanentInput"><input id="addPermanentInput" type="checkbox"/><span id="addPermanentText"></span></label>
+    <p class="modal-preview" id="addModalHint"></p>
+    <button id="addSaveBtn" class="btn-save">Add</button>
+    <button id="addRemoveBtn" class="btn-ghost">Remove From Today</button>
+    <button id="addRemoveAllBtn" class="btn-ghost">Remove Permanently</button>
+  </div>
+</div>
+
 <!-- TIMER SETTINGS -->
 <div class="timer-settings-overlay" id="timerSettingsOverlay">
   <div class="timer-settings-modal">
@@ -906,6 +938,7 @@ const LS_DRAFT     = 'apparatus_draft';
 const LS_NUDGE     = 'apparatus_nudge_';
 const LS_BUILTIN   = 'apparatus_builtin';
 const LS_OVERRIDES = 'apparatus_overrides';
+const LS_ADDITIONS = 'apparatus_additions';
 const LS_TIMER     = 'apparatus_timer';
 const LS_BW        = 'apparatus_bodyweight';
 const LS_THEME     = 'apparatus_theme';
@@ -2576,6 +2609,84 @@ function prescribedNameAt(dayId, key) {
   const item = sec && sec.items && sec.items[parseInt(parts[1], 10)];
   return item ? item.name : null;
 }
+// ── PERMANENT ADDITIONS ────────────────────────────────────
+// A Movement the lifter adds to a Day, on top of what the Program prescribes.
+// Kept the way Permanent Substitutions are: per Program, per Day, applied when
+// the Day is resolved, and never written into the Program. The store is
+// { [programId]: { [dayId]: [{ slot, si, section, name, sets }] } }. See
+// docs/adr/0002-permanent-additions-beside-the-override-layer.md.
+//
+// `slot` is the addition's identity. It takes the place of the item's position
+// in a Session snapshot key ("2-1798380000000"), so removing one addition never
+// moves another's logged work. It is the time it was made, far past any
+// position a Section can have, so the key alone says whether an entry was added
+// and the Session record needs no new field.
+const ADDED_SLOT_MIN = 1000000;
+function slotOf(key) { return parseInt(String(key || '').split('-')[1], 10); }
+function isAddedKey(key) { return slotOf(key) >= ADDED_SLOT_MIN; }
+function readAdditionMap() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(LS_ADDITIONS) || '{}');
+    return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
+  } catch(e) { return {}; }
+}
+// Every record for one Day of the active Program, removed ones included. A
+// restored backup writes straight into storage, so each is checked here.
+function additionRecords(dayId) {
+  const mine = readAdditionMap()[currentProgramId()];
+  const list = mine && typeof mine === 'object' ? mine[dayId] : null;
+  return (Array.isArray(list) ? list : [])
+    .filter(a => a && Number.isSafeInteger(a.slot) && a.slot >= ADDED_SLOT_MIN)
+    .map(a => a.removed ? { slot: a.slot, removed: true }
+      : { slot: a.slot, si: parseInt(a.si, 10) || 0, section: String(a.section == null ? '' : a.section),
+          name: String(a.name == null ? '' : a.name), sets: String(a.sets == null ? '' : a.sets) })
+    .filter(a => a.removed || a.name);
+}
+function saveAdditionRecords(dayId, list) {
+  try {
+    const map = readAdditionMap(), id = currentProgramId();
+    if (!map[id] || typeof map[id] !== 'object' || Array.isArray(map[id])) map[id] = {};
+    map[id][dayId] = list;
+    localStorage.setItem(LS_ADDITIONS, JSON.stringify(map));
+    return true;
+  } catch(e) { return false; }
+}
+function standingAddition(dayId, slot) {
+  return additionRecords(dayId).find(a => a.slot === slot && !a.removed) || null;
+}
+// Adds one, or updates the one already in that slot.
+function setAddition(dayId, slot, si, name, setsStr) {
+  const day = DAYS.find(d => d.id === dayId), sec = day && day.sections && day.sections[si];
+  if (!sec || !name) return false;
+  const list = additionRecords(dayId), rec = { slot: slot, si: si, section: sec.title, name: name, sets: setsStr || '' };
+  const at = list.findIndex(a => a.slot === slot);
+  if (at < 0) list.push(rec); else list[at] = rec;
+  return saveAdditionRecords(dayId, list);
+}
+// Leaves a mark in the slot. Sessions logged with this Movement stay in history,
+// and without the mark each of their Summaries would ask to keep it again.
+function removeAddition(dayId, slot) {
+  if (!standingAddition(dayId, slot)) return false;
+  return saveAdditionRecords(dayId, additionRecords(dayId).map(a => a.slot === slot ? { slot: slot, removed: true } : a));
+}
+function newSlot(dayId) {
+  const used = additionRecords(dayId).map(a => a.slot);
+  if (session) [session.primaries, session.ar7, session.accessories].forEach(g => Object.keys(g).forEach(k => used.push(slotOf(k))));
+  let slot = Date.now();
+  while (used.indexOf(slot) >= 0) slot++;
+  return slot;
+}
+// The Section an addition belongs to, by title. Its old position is used when
+// the title there still matches, since two Sections can share one. With no such
+// Section left the addition is inert rather than landing in a neighbour.
+function additionSection(day, a) {
+  const secs = day.sections || [];
+  if (secs[a.si] && secs[a.si].title === a.section) return a.si;
+  return secs.findIndex(sec => sec.title === a.section);
+}
+// The Session snapshot key for a Movement of an effective Day.
+function itemKey(si, ii, item) { return si + '-' + (item && item.addedSlot ? item.addedSlot : ii); }
+
 // The seam. Turns a Day plus the override store into an *effective* Day: the
 // same structure, with permanently substituted Movements replaced. Every
 // surface that shows or consumes a Day's Movements goes through this, because a
@@ -2588,10 +2699,11 @@ function effectiveDay(day, overrides) {
   if (!day) return day;
   const forDay = (overrides || loadOverrides())[day.id];
   const eff = clone(day);
-  if (!forDay || !eff.sections) return eff;
+  if (!eff.sections) return eff;
   eff.sections.forEach(sec => {
     (sec.items || []).forEach(item => {
-      const ov = forDay[item.name];
+      delete item.addedSlot; // only this resolver may mark a Movement as added
+      const ov = forDay && forDay[item.name];
       if (!ov || !ov.name) return;
       // Labelled with what it replaced, so a Permanent Substitution never reads
       // as the Program having changed on its own.
@@ -2609,6 +2721,14 @@ function effectiveDay(day, overrides) {
       // reads the resolved Day.
       item.note = '';
     });
+  });
+  // Permanent Additions go last in their Section, after the substitutions, so
+  // no prescribed Movement changes position and no override can reach one.
+  additionRecords(day.id).forEach(a => {
+    const si = a.removed ? -1 : additionSection(eff, a);
+    if (si < 0) return;
+    const sec = eff.sections[si];
+    sec.items = (sec.items || []).concat({ name: a.name, sets: a.sets, note: '', baselineId: null, addedSlot: a.slot });
   });
   return eff;
 }
@@ -2746,7 +2866,7 @@ function initSession(dayType) {
     const cat = classifySection(sec);
     if (cat === 'skip') return;
     sec.items.forEach((item, ii) => {
-      const key = si + '-' + ii;
+      const key = itemKey(si, ii, item);
       const tgt = parseSetsStr(item.sets);
       // Session mode renders from this snapshot, not from the program, so the
       // snapshot has to carry everything the display needs — the baseline
@@ -3061,7 +3181,7 @@ function backfillSnapshot(s) {
     const cat = classifySection(sec);
     if (cat === 'skip') return;
     sec.items.forEach((item, ii) => {
-      const key = si + '-' + ii;
+      const key = itemKey(si, ii, item);
       const entry = cat === 'primary' ? s.primaries[key]
                   : cat === 'ar7'     ? s.ar7[key]
                                       : s.accessories[key];
@@ -3283,6 +3403,44 @@ function revertEntry(entry, item, cat) {
   if (entry.rounds !== undefined) entry.rounds = 0;
   if (entry.rpe !== undefined) entry.rpe = 0;
 }
+// ── ADDITIONS ──────────────────────────────────────────────
+// A Movement added on top of the Day. Like a Substitution it belongs to the
+// Session unless the lifter makes it permanent, and it scores as any other
+// Movement in its Section does.
+let adding = null; // { dayId, si, key, program }
+
+function groupFor(cat) {
+  return cat === 'primary' ? session.primaries : cat === 'ar7' ? session.ar7 : session.accessories;
+}
+// The snapshot keys to show under one Section: what the Day prescribes, then
+// what was added. The added ones come from the Session, not the Day, because
+// one can be on either without the other: added today only, or taken out today.
+function sessionKeys(day, cat, si) {
+  const keys = [];
+  day.sections[si].items.forEach((item, ii) => { if (!item.addedSlot) keys.push(si + '-' + ii); });
+  return keys.concat(Object.keys(groupFor(cat)).filter(k => isAddedKey(k) && parseInt(k, 10) === si)
+    .sort((a, b) => slotOf(a) - slotOf(b)));
+}
+function addedEntry(name, cat, scheme) {
+  const entry = { name: name, note: '', target: { numSets: 1, repLow: 1, repHigh: 1 }, setsStr: '', baselineId: null, substitutedFor: null };
+  if (cat === 'ar7') { entry.weight = ''; entry.rounds = 0; }
+  else { entry.bw = isBodyweight({ name: name }); entry.sets = []; }
+  if (cat === 'accessory') entry.rpe = 0;
+  applyScheme(entry, cat, scheme.numSets, scheme.repLow, scheme.repHigh);
+  return entry;
+}
+// Where the form starts: the scheme of the last Movement in the Section, or
+// 3 × 8–12 when it has none that reads as sets and reps.
+function schemeLike(sec, cat) {
+  for (let i = (sec.items || []).length - 1; i >= 0; i--) {
+    const str = sec.items[i].sets || '';
+    if (cat === 'ar7' ? AR7_REPS_RE.test(str) : SETS_REPS_RE.test(str)) {
+      const t = parseSetsStr(str), r = repRangeOf({ setsStr: str, target: t }, cat);
+      return { numSets: Math.min(t.numSets, SUB_SETS_MAX), repLow: r.repLow, repHigh: r.repHigh };
+    }
+  }
+  return { numSets: 3, repLow: 8, repHigh: 12 };
+}
 function resumeSession(draftData) {
   session = backfillSnapshot(draftData);
   document.body.classList.add('session-active');
@@ -3373,8 +3531,7 @@ function renderSessionMode(day) {
     const titleStyle = isAr7 ? 'style="color:' + accent + '"' : '';
     const borderStyle = isAr7 ? 'style="border-left-color:' + accent + '"' : '';
     let itemsHtml = '';
-    sec.items.forEach((item, ii) => {
-      const key = si + '-' + ii;
+    sessionKeys(day, cat, si).forEach(key => {
       // Everything shown here comes from the Session snapshot, never from the
       // program: what the lifter is logging against is what they should see.
       const entry = cat === 'primary' ? session.primaries[key]
@@ -3385,13 +3542,16 @@ function renderSessionMode(day) {
       const noteHtml = entry.note ? '<div class="log-item-note">' + escHtml(entry.note) + '</div>' : '';
       const targetHtml = '<div class="log-item-target">Target: <strong>' + escHtml(displaySets(snapshotAsMovement(entry))||'') + '</strong></div>';
       const bwBtn = cat !== 'ar7' ? '<button class="bw-toggle' + (entry.bw?' on':'') + '" aria-pressed="' + (entry.bw?'true':'false') + '" onclick="toggleBodyweight(\'' + key + '\')">BW</button>' : '';
-      const swapHtml = '<button class="sub-swap' + (isSub ? ' active' : '') + '" title="Substitute this Movement" aria-label="Substitute this Movement" onclick="openSubstituteModal(\'' + cat + '\',\'' + key + '\')"><span class="mi" aria-hidden="true">swap_horiz</span></button>';
+      const added = isAddedKey(key);
+      const swapHtml = added
+        ? '<button class="sub-swap active" title="Edit or remove this Movement" aria-label="Edit or remove this Movement" onclick="openAddedModal(\'' + cat + '\',\'' + key + '\')"><span class="mi" aria-hidden="true">edit</span></button>'
+        : '<button class="sub-swap' + (isSub ? ' active' : '') + '" title="Substitute this Movement" aria-label="Substitute this Movement" onclick="openSubstituteModal(\'' + cat + '\',\'' + key + '\')"><span class="mi" aria-hidden="true">swap_horiz</span></button>';
       const header = '<div class="log-item-header"><div class="log-item-name">' + escHtml(entry.name) + '</div>' + bwBtn + swapHtml + '</div>' + targetHtml + lastTimeHtml(entry.name, history);
       // Always say what the Program asked for, so a Substitution never reads as
       // the Program having changed on its own.
       const subHtml = isSub
         ? '<div class="sub-marker"><span class="sub-marker-badge">Substituted</span><span class="sub-marker-label">replaces <strong>' + escHtml(entry.substitutedFor) + '</strong></span></div>'
-        : '';
+        : added ? addedMarkerHtml() : '';
       if (cat === 'primary') {
         const p = entry;
         const hintHtml = p.bw ? '' : weightHintHtml(p.name, p.setsStr, p.baselineId, history);
@@ -3433,7 +3593,9 @@ function renderSessionMode(day) {
     });
     bodyHtml += '<details class="section-accordion' + (isAr7?' ar7':'') + '" open ' + borderStyle + '>' +
       '<summary class="section-summary"><div class="section-summary-left"><span class="mi" style="' + iconStyle + '">' + (sec.icon||'layers') + '</span><span class="section-title" ' + titleStyle + '>' + esc(sec.title) + '</span></div><span class="mi section-caret">expand_more</span></summary>' +
-      '<div class="section-body">' + itemsHtml + '</div></details>';
+      '<div class="section-body">' + itemsHtml +
+      '<button class="add-movement-btn" aria-label="Add Movement to ' + esc(sec.title) + '" onclick="openAddMovementModal(' + si + ')"><span class="mi" aria-hidden="true">add</span>Add Movement</button>' +
+      '</div></details>';
   });
   document.getElementById('content').innerHTML =
     '<div class="session-day-label">' + esc(day.day) + '</div>' +
@@ -3509,13 +3671,27 @@ function substitutionsIn(record) {
   });
   return out;
 }
+// The Movements added to a Session, with where each one stands.
+function additionsIn(record) {
+  const out = [];
+  ['primaries', 'ar7', 'accessories'].forEach(group => {
+    const entries = (record && record[group]) || {};
+    Object.keys(entries).forEach(key => { if (isAddedKey(key)) out.push({ key: key, entry: entries[key] }); });
+  });
+  return out;
+}
 // Reviewing a Session should tell the whole story, so the Summary lists each
 // substituted Movement with the Movement it replaced. A substitute name was
 // typed by the lifter, so it is escaped before it reaches innerHTML.
 function renderSummarySubs(record) {
   const subs = substitutionsIn(record);
-  if (!subs.length) return '';
-  return '<div class="summary-subs"><div class="summary-subs-title">Substituted</div>' +
+  const added = additionsIn(record);
+  const addedHtml = added.length
+    ? '<div class="summary-subs"><div class="summary-subs-title">Added</div>' +
+      added.map(a => '<div class="summary-sub-row"><span class="summary-sub-name">' + escHtml(a.entry.name) + '</span></div>').join('') + '</div>'
+    : '';
+  if (!subs.length) return addedHtml;
+  return addedHtml + '<div class="summary-subs"><div class="summary-subs-title">Substituted</div>' +
     subs.map(s => '<div class="summary-sub-row"><span class="summary-sub-name">' + escHtml(s.name) + '</span>' +
       '<span class="summary-sub-replaced">replaces <strong>' + escHtml(s.replaced) + '</strong></span></div>').join('') +
     '</div>';
@@ -3607,23 +3783,44 @@ function undecidedSubstitutions(record) {
   return out;
 }
 
+// The added Movements still open to a decision, on the same terms: not answered
+// already, not permanent as they stand, not removed for good, and only while
+// the Day still has the Section they were done in.
+function undecidedAdditions(record) {
+  if (!record) return [];
+  const decided = decisionsFor(record.id), known = additionRecords(record.dayType);
+  const day = DAYS.find(d => d.id === record.dayType);
+  return additionsIn(record).filter(a => {
+    const slot = slotOf(a.key), rec = known.find(x => x.slot === slot);
+    a.slot = slot; a.si = parseInt(a.key, 10); a.standing = rec && !rec.removed ? rec : null;
+    return !decided[a.key] && !(rec && (rec.removed || rec.name === a.entry.name)) &&
+      !!(day && day.sections && day.sections[a.si]);
+  });
+}
+
 // One row per undecided Substitution, each with its own keep action, so a
 // permanently gone machine and a temporarily busy one can be answered
 // differently. The single dismiss answers the rest as day-only. Substitute
 // names and an imported Program's Day label are lifter-typed, so both are
 // escaped before they reach innerHTML.
 function renderPromotionPrompt(record) {
-  const rows = undecidedSubstitutions(record);
-  if (!rows.length) return '';
+  const rows = undecidedSubstitutions(record), added = undecidedAdditions(record);
+  if (!rows.length && !added.length) return '';
+  const title = !added.length ? 'Keep these swaps?' : !rows.length ? 'Keep what you added?' : 'Keep these changes?';
   const day = DAYS.find(d => d.id === record.dayType);
   const label = day && day.label ? day.label : String(record.dayType || '').toUpperCase();
-  return '<div class="summary-promote"><div class="summary-promote-title">Keep these swaps?</div>' +
+  return '<div class="summary-promote"><div class="summary-promote-title">' + title + '</div>' +
     '<div class="summary-promote-sub">Keeping one starts every future ' + escHtml(label) +
     ' with it, at the scheme you finished on. Otherwise it stays a one-off.</div>' +
     rows.map(r => '<div class="summary-promote-row"><div class="summary-promote-what">' +
       '<div class="summary-promote-name">' + escHtml(r.name) + '</div>' +
       '<div class="summary-promote-instead">instead of <strong>' + escHtml(r.replaced) + '</strong></div></div>' +
       '<button class="summary-promote-keep" onclick="promoteSubstitution(\'' + record.id + '\',\'' + r.key + '\')">Keep</button>' +
+      '</div>').join('') +
+    added.map(a => '<div class="summary-promote-row"><div class="summary-promote-what">' +
+      '<div class="summary-promote-name">' + escHtml(a.entry.name) + '</div>' +
+      '<div class="summary-promote-instead">' + (a.standing ? 'instead of <strong>' + escHtml(a.standing.name) + '</strong>' : 'added') + '</div></div>' +
+      '<button class="summary-promote-keep" onclick="promoteAddition(\'' + record.id + '\',\'' + a.key + '\')">Keep</button>' +
       '</div>').join('') +
     '<button class="summary-promote-dismiss" onclick="dismissPromotionPrompt(\'' + record.id + '\')">Today only</button></div>';
 }
@@ -3641,12 +3838,21 @@ window.promoteSubstitution = function(recordId, key) {
   renderSummary(record);
   refreshBehindSummary();
 };
+window.promoteAddition = function(recordId, key) {
+  const record = getAllSessions().find(s => s.id === recordId);
+  const row = record && undecidedAdditions(record).find(a => a.key === key);
+  if (!row) return;
+  if (!setAddition(record.dayType, row.slot, row.si, row.entry.name, row.entry.setsStr)) { alert(STORAGE_FULL_MSG); return; }
+  markDecided(recordId, key, 'permanent');
+  renderSummary(record);
+  refreshBehindSummary();
+};
 // The lifter is done answering: every Substitution still open was a one-off.
 // Recorded as such so the question does not come back for this Session.
 window.dismissPromotionPrompt = function(recordId) {
   const record = getAllSessions().find(s => s.id === recordId);
   if (!record) return;
-  const open = undecidedSubstitutions(record);
+  const open = undecidedSubstitutions(record).concat(undecidedAdditions(record));
   if (!open.length) return;
   const decisions = decisionsFor(recordId);
   open.forEach(r => { decisions[r.key] = 'day-only'; });
@@ -4086,14 +4292,16 @@ function closeSubstituteModal() {
   document.getElementById('substituteModal').classList.remove('open');
   substituting = null;
 }
-function readSchemeFields(cat, entry) {
+// Reads the scheme off either form; `form` is its field prefix, 'sub' or 'add'.
+function readSchemeFields(cat, entry, form) {
+  const f = form || 'sub';
   const whole = el => {
     const n = parseInt(document.getElementById(el).value, 10);
     return (isFinite(n) && n > 0) ? n : null;
   };
-  const numSets = cat === 'ar7' ? (entry.target ? entry.target.numSets : 1) : whole('subSetsInput');
-  const repLow = whole('subRepLowInput');
-  let repHigh = whole('subRepHighInput');
+  const numSets = cat === 'ar7' ? (entry.target ? entry.target.numSets : 1) : whole(f + 'SetsInput');
+  const repLow = whole(f + 'RepLowInput');
+  let repHigh = whole(f + 'RepHighInput');
   if (numSets === null) return { error: 'Sets must be a whole number, 1 or more.' };
   if (repLow === null || repHigh === null) return { error: 'Reps must be whole numbers, 1 or more.' };
   if (numSets > SUB_SETS_MAX) return { error: 'That is more than ' + SUB_SETS_MAX + ' sets.' };
@@ -4167,6 +4375,151 @@ function revertSubstitution() {
   closeSubstituteModal();
   saveDraft(); render();
 }
+// ── ADD MOVEMENT MODAL ─────────────────────────────────────
+function setAddHint(text, isError) {
+  const el = document.getElementById('addModalHint');
+  el.textContent = text;
+  el.classList.toggle('modal-error', !!isError);
+}
+function fillAddScheme(cat, scheme) {
+  document.getElementById('addSetsInput').value = scheme.numSets;
+  document.getElementById('addRepLowInput').value = scheme.repLow;
+  document.getElementById('addRepHighInput').value = scheme.repHigh;
+  document.getElementById('addSetsField').style.display = cat === 'ar7' ? 'none' : '';
+  document.getElementById('addSchemeRow').classList.toggle('no-sets', cat === 'ar7');
+}
+// One form for three jobs: adding during a Session, editing what was added, and
+// adding from the Program view, where there is no Session and so no "today only".
+function showAddModal(state, entry) {
+  const day = DAYS.find(d => d.id === state.dayId), sec = day.sections[state.si], cat = classifySection(sec);
+  adding = state;
+  const standing = state.key ? standingAddition(state.dayId, slotOf(state.key)) : null;
+  const show = (id, on) => { document.getElementById(id).style.display = on ? '' : 'none'; };
+  document.getElementById('addEyebrow').textContent = state.key ? 'Edit Added Movement' : 'Add Movement';
+  document.getElementById('addWhere').textContent = state.program ? day.label : sec.title;
+  document.getElementById('addSectionInput').innerHTML = state.program
+    ? day.sections.map((x, i) => '<option value="' + i + '"' + (i === state.si ? ' selected' : '') + '>' + escHtml(x.title) + '</option>').join('') : '';
+  show('addSectionField', state.program);
+  const input = document.getElementById('addNameInput');
+  input.value = entry ? entry.name : '';
+  input.maxLength = SUB_NAME_MAX;
+  if (entry) {
+    const r = repRangeOf(entry, cat);
+    fillAddScheme(cat, { numSets: entry.sets ? entry.sets.length : 1, repLow: r.repLow, repHigh: r.repHigh });
+  } else fillAddScheme(cat, schemeLike(sec, cat));
+  // Today only is the default, as it is for a Substitution.
+  document.getElementById('addPermanentInput').checked = false;
+  document.getElementById('addPermanentText').textContent = standing
+    ? 'Change it permanently \u2014 use this in future Sessions of this Day too.'
+    : 'Make it permanent \u2014 add it to future Sessions of this Day too. Your Program is not edited.';
+  show('addPermanentField', !state.program);
+  document.getElementById('addSaveBtn').textContent = state.key ? 'Save' : 'Add';
+  show('addRemoveBtn', !!state.key);
+  show('addRemoveAllBtn', !!standing);
+  setAddHint(state.program
+    ? 'Added to every future ' + day.label + ' until you remove it.' + (session && session.dayType === state.dayId ? ' The Session in progress is not changed.' : '')
+    : 'Scored like every other Movement in ' + sec.title + '.');
+  document.getElementById('addMovementModal').classList.add('open');
+  if (!state.key) setTimeout(() => { try { input.focus(); } catch(e) {} }, 50);
+}
+window.openAddMovementModal = function(si) {
+  const day = session && DAYS.find(d => d.id === session.dayType);
+  if (day && day.sections && day.sections[si]) showAddModal({ dayId: day.id, si: si, key: null, program: false });
+};
+window.openAddedModal = function(cat, key) {
+  const entry = entryFor(cat, key);
+  if (entry && isAddedKey(key)) showAddModal({ dayId: session.dayType, si: parseInt(key, 10), key: key, program: false }, entry);
+};
+window.openAddToProgram = function(dayIndex) {
+  const day = DAYS[dayIndex];
+  if (!day || !day.sections || !day.sections.length) return;
+  const first = day.sections.findIndex(sec => classifySection(sec) !== 'skip');
+  showAddModal({ dayId: day.id, si: Math.max(0, first), key: null, program: true });
+};
+function changeAddSection() {
+  if (!adding || !adding.program) return;
+  const day = DAYS.find(d => d.id === adding.dayId), si = parseInt(document.getElementById('addSectionInput').value, 10);
+  if (!day || !day.sections[si]) return;
+  adding.si = si;
+  const cat = classifySection(day.sections[si]);
+  fillAddScheme(cat, schemeLike(day.sections[si], cat));
+}
+function closeAddModal() {
+  document.getElementById('addMovementModal').classList.remove('open');
+  adding = null;
+}
+function saveAddition() {
+  const day = adding && DAYS.find(d => d.id === adding.dayId);
+  if (!day || (!adding.program && !session)) return closeAddModal();
+  const cat = classifySection(day.sections[adding.si]);
+  const old = adding.key ? entryFor(cat, adding.key) : null;
+  if (adding.key && !old) return closeAddModal();
+  const scheme = readSchemeFields(cat, old || {}, 'add');
+  if (scheme.error) { setAddHint(scheme.error, true); return; }
+  const input = document.getElementById('addNameInput');
+  const name = String(input.value || '').trim().slice(0, SUB_NAME_MAX);
+  if (!name) {
+    setAddHint('Type the Movement you are adding.', true);
+    try { input.focus(); } catch(e) {}
+    return;
+  }
+  const slot = adding.key ? slotOf(adding.key) : newSlot(day.id);
+  if (adding.program) {
+    if (!setAddition(day.id, slot, adding.si, name, rewriteScheme('', cat, scheme.numSets, scheme.repLow, scheme.repHigh))) { setAddHint(STORAGE_FULL_MSG, true); return; }
+    closeAddModal();
+    renderProgPage(); render();
+    return;
+  }
+  const lost = old ? setsLostBy(old, scheme.numSets) : 0;
+  if (lost > 0 && !confirm('Dropping to ' + scheme.numSets + (scheme.numSets === 1 ? ' set' : ' sets') +
+      ' discards ' + lost + (lost === 1 ? ' set you have already logged.' : ' sets you have already logged.') + ' Continue?')) {
+    setAddHint('Left as it was. Nothing was changed.');
+    return;
+  }
+  // Built before anything is stored, so a full disk leaves the Session as it was.
+  const draft = old ? clone(old) : addedEntry(name, cat, scheme);
+  if (old) {
+    applyScheme(draft, cat, scheme.numSets, scheme.repLow, scheme.repHigh);
+    // A new name is a new Movement: its PR mark and bodyweight answer were
+    // worked out from the old one. The same name keeps the lifter's own toggle.
+    if (name !== old.name) {
+      draft.name = name;
+      delete draft.prBase;
+      if (cat !== 'ar7') draft.bw = isBodyweight({ name: name });
+    }
+  }
+  if (document.getElementById('addPermanentInput').checked && !setAddition(day.id, slot, adding.si, name, draft.setsStr)) {
+    setAddHint(STORAGE_FULL_MSG, true); return;
+  }
+  groupFor(cat)[adding.si + '-' + slot] = draft;
+  closeAddModal();
+  saveDraft(); render();
+}
+// Takes an added Movement out of the Session, and with `forGood` out of every
+// future one too.
+function removeAdded(forGood) {
+  if (!adding || !adding.key || !session) return closeAddModal();
+  const day = DAYS.find(d => d.id === adding.dayId), cat = classifySection(day.sections[adding.si]);
+  const entry = entryFor(cat, adding.key);
+  if (!entry) return closeAddModal();
+  const logged = loggedValuesIn(entry);
+  if (logged > 0 && !confirm('Removing ' + entry.name + ' clears the ' + (logged === 1 ? 'value' : logged + ' values') + ' you logged against it. Continue?')) {
+    setAddHint('Left as it was. Nothing was changed.');
+    return;
+  }
+  if (forGood && !removeAddition(adding.dayId, slotOf(adding.key))) { setAddHint(STORAGE_FULL_MSG, true); return; }
+  delete groupFor(cat)[adding.key];
+  closeAddModal();
+  saveDraft(); render();
+}
+// Removes a Permanent Addition from the Program view. Nothing logged is lost,
+// so like a revert there it does not ask first.
+window.removeAdditionHere = function(dayIndex, slot) {
+  const day = DAYS[dayIndex];
+  if (!day || !removeAddition(day.id, slot)) return false;
+  renderProgPage(); render();
+  return true;
+};
 function updateModalPreview() {
   const w = parseFloat(document.getElementById('modalWeight').value), r = parseInt(document.getElementById('modalReps').value);
   const p = document.getElementById('modalOrmPreview');
@@ -4221,8 +4574,10 @@ function renderProgPage() {
         // Each Substitution gets its own row under the Section it stands in, so
         // it is marked and labelled even when the Section summary above has run
         // out of room to list it.
-        sec.items.map((i, ii) => i.substitutedFor ? progSubRow(dayIndex, si, ii, i) : '').join('')
-      ).join('') + '</div></div>';
+        sec.items.map((i, ii) => i.substitutedFor ? progSubRow(dayIndex, si, ii, i) : i.addedSlot ? progAddedRow(dayIndex, i) : '').join('')
+      ).join('') + '</div>' +
+      (eff.sections.length ? '<button class="add-movement-btn" aria-label="Add Movement to ' + esc(eff.label) + '" onclick="openAddToProgram(' + dayIndex + ')"><span class="mi" aria-hidden="true">add</span>Add Movement</button>' : '') +
+      '</div>';
     }).join('');
 }
 // One permanently substituted Movement on a Program Day card: marked as a
@@ -4237,6 +4592,14 @@ function progSubRow(dayIndex, si, ii, item) {
     '<div class="sub-marker"><span class="sub-marker-badge">Substituted</span>' +
     '<span class="sub-marker-label"><strong>' + escHtml(item.name) + '</strong> replaces <strong>' + escHtml(item.substitutedFor) + '</strong></span></div>' +
     '<button class="prog-sub-revert" onclick="revertPermanentHere(' + dayIndex + ',' + si + ',' + ii + ')">Revert</button>' +
+    '</div>';
+}
+// One Permanent Addition on a Program Day card, with its scheme and its remove.
+function progAddedRow(dayIndex, item) {
+  return '<div class="prog-sub-row">' +
+    '<div class="sub-marker"><span class="sub-marker-badge">Added</span>' +
+    '<span class="sub-marker-label"><strong>' + escHtml(item.name) + '</strong> \xB7 ' + escHtml(item.sets) + '</span></div>' +
+    '<button class="prog-sub-revert" aria-label="Remove ' + escHtml(item.name) + '" onclick="removeAdditionHere(' + dayIndex + ',' + item.addedSlot + ')">Remove</button>' +
     '</div>';
 }
 // Undoes a Permanent Substitution from the Program view, in place: the Day goes
@@ -4544,11 +4907,16 @@ function render() {
     '<div class="sections-list">' + sectionsHtml + '</div>';
 }
 
+// Marks a Movement the lifter added, on the Day and during a Session alike.
+function addedMarkerHtml() {
+  return '<div class="sub-marker"><span class="sub-marker-badge">Added</span><span class="sub-marker-label">not in the Program</span></div>';
+}
 // Marks a Movement as a Substitution and labels it with what it replaced, so a
 // Permanent Substitution never reads as the Program having changed on its own.
 // Reads substitutedFor off the effective Day rather than the override store,
 // because the resolver has already worked out which Movement was replaced.
 function subMarkerHtml(item) {
+  if (item && item.addedSlot) return addedMarkerHtml();
   if (!item || !item.substitutedFor) return '';
   return '<div class="sub-marker"><span class="sub-marker-badge">Substituted</span>' +
     '<span class="sub-marker-label">replaces <strong>' + escHtml(item.substitutedFor) + '</strong></span></div>';
@@ -4902,6 +5270,13 @@ document.getElementById('subRevertBtn').addEventListener('click', revertSubstitu
 document.getElementById('subCancelBtn').addEventListener('click', closeSubstituteModal);
 document.getElementById('substituteModal').addEventListener('click', e => { if(e.target===document.getElementById('substituteModal')) closeSubstituteModal(); });
 document.getElementById('subNameInput').addEventListener('keyup', e => { if(e.key==='Enter') saveSubstitution(); });
+document.getElementById('addSaveBtn').addEventListener('click', saveAddition);
+document.getElementById('addRemoveBtn').addEventListener('click', () => removeAdded(false));
+document.getElementById('addRemoveAllBtn').addEventListener('click', () => removeAdded(true));
+document.getElementById('addCancelBtn').addEventListener('click', closeAddModal);
+document.getElementById('addSectionInput').addEventListener('change', changeAddSection);
+document.getElementById('addMovementModal').addEventListener('click', e => { if(e.target===document.getElementById('addMovementModal')) closeAddModal(); });
+document.getElementById('addNameInput').addEventListener('keyup', e => { if(e.key==='Enter') saveAddition(); });
 document.getElementById('modalWeight').addEventListener('input', updateModalPreview);
 document.getElementById('modalReps').addEventListener('input', updateModalPreview);
 document.getElementById('modalWeight').addEventListener('keyup', e => { if(e.key==='Enter') saveBaseline(); });
@@ -4915,6 +5290,7 @@ function closeTopLayer() {
   if (open('draftModal')) return true;
   // The substitute modal sits at the same z-index as the baseline modal but
   // later in the DOM, so when both are up it is the one on top.
+  if (open('addMovementModal')) { closeAddModal(); return true; }
   if (open('substituteModal')) { closeSubstituteModal(); return true; }
   if (open('baselineModal')) { closeBaselineModal(); return true; }
   if (open('summaryPage')) { closeSummary(); return true; }

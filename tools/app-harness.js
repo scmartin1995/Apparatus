@@ -226,6 +226,9 @@ const EXPORTS = [
   // window.-assigned, so they need naming: logging a round of an AR-7
   // Movement, and choosing a Program on the Import page.
   'toggleAr7Round', 'selectBuiltIn', 'useSavedProgram',
+  'openAddMovementModal', 'openAddedModal', 'openAddToProgram', 'changeAddSection',
+  'saveAddition', 'removeAdded', 'removeAdditionHere', 'promoteAddition',
+  'undecidedAdditions', 'additionRecords', 'isAddedKey', 'LS_ADDITIONS',
   'startSession', 'finishSession', 'discardSession', 'resumeSession',
   'BUILT_IN_PROGRAMS',
 ];

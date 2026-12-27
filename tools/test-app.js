@@ -5983,3 +5983,197 @@ describe('a history of several Sessions, some substituted and some not', () => {
     });
   });
 });
+
+// ── ADDITIONS ──────────────────────────────────────────────
+// Fills the Add form and saves it, the way a lifter does.
+function fillAdd(app, name, o) {
+  const f = Object.assign({ sets: 3, lo: 10, hi: 12, permanent: false }, o);
+  const el = id => app.document.getElementById(id);
+  el('addNameInput').value = name;
+  el('addSetsInput').value = f.sets; el('addRepLowInput').value = f.lo; el('addRepHighInput').value = f.hi;
+  el('addPermanentInput').checked = f.permanent;
+  app.saveAddition();
+}
+// An Off Day can hold Sections too, and has no Session to add to.
+function trainingSection(app, cat) {
+  return findSection(app, cat, dayWithSections(app, [cat]).id);
+}
+const GROUP = { primary: 'primaries', ar7: 'ar7', accessory: 'accessories' };
+// Starts a Session on a Day with a Section of this kind and adds to it.
+function addDuringSession(app, cat, name, o) {
+  const at = trainingSection(app, cat);
+  startOn(app, at.day); // not startSession, whose clock would hold the run open
+  app.openAddMovementModal(at.sectionIndex);
+  fillAdd(app, name, o);
+  const group = app.session[GROUP[cat]];
+  const key = Object.keys(group).find(k => app.isAddedKey(k));
+  return { at, day: at.day, key, cat, entry: group[key] };
+}
+const addedNames = (app, day) => {
+  const s = app.initSession(day.id);
+  return Object.values(GROUP).flatMap(g => Object.values(s[g])).map(e => e.name);
+};
+
+describe('adding a Movement', () => {
+  ['primary', 'ar7', 'accessory'].forEach(cat => {
+    test('today only: logged in the ' + cat + ' Section, gone next Session', () => {
+      const app = loadAppWithProgram(AR7);
+      const before = plain(app.PROGRAM);
+      const { day, entry } = addDuringSession(app, cat, 'Cable Curl');
+      assert.equal(entry.name, 'Cable Curl');
+      if (cat !== 'ar7') assert.equal(entry.sets.length, 3);
+      assert.ok(shownIn(app, 'content').includes('Cable Curl'));
+      assert.ok(!addedNames(app, day).includes('Cable Curl'));
+      assert.deepEqual(plain(app.PROGRAM), before, 'the Program is not written to');
+    });
+
+    test('permanent: every future Session of the ' + cat + ' Day has it, and no other Day', () => {
+      const app = loadAppWithProgram(AR7);
+      const before = plain(app.PROGRAM);
+      const { day } = addDuringSession(app, cat, 'Cable Curl', { permanent: true });
+      assert.ok(addedNames(app, day).includes('Cable Curl'));
+      app.DAYS.filter(d => d.id !== day.id && !d.isOff).forEach(d =>
+        assert.ok(!addedNames(app, d).includes('Cable Curl')));
+      assert.deepEqual(plain(app.PROGRAM), before);
+    });
+  });
+
+  test('an added Movement scores like the rest of its Section, and unlogged it scores zero', () => {
+    const app = loadAppWithProgram(PPL);
+    const { entry } = addDuringSession(app, 'primary', 'Pin Press', { lo: 5, hi: 5 });
+    Object.values(app.session.primaries).forEach(e => { if (e !== entry) fillSets(e, 100, e.target.repHigh); });
+    const n = Object.keys(app.session.primaries).length;
+    assert.equal(Math.round(app.scorePrimary(app.session)), Math.round(100 * (n - 1) / n));
+    fillSets(entry, 100, 5);
+    assert.equal(app.scorePrimary(app.session), 100);
+  });
+
+  test('a draft keeps an added Movement and its logged sets', () => {
+    const app = loadAppWithProgram(PPL);
+    const { key, entry } = addDuringSession(app, 'accessory', 'Cable Curl');
+    fillSets(entry, 40, 12); app.saveDraft();
+    const draft = app.loadDraft();
+    app.resumeSession(draft);
+    assert.equal(app.session.accessories[key].name, 'Cable Curl');
+    assert.equal(app.session.accessories[key].sets[0].weight, '40');
+    assert.ok(shownIn(app, 'content').includes('Cable Curl'));
+    app.discardSession();
+  });
+
+  test('removing one leaves another added Movement and its work alone', () => {
+    const app = loadAppWithProgram(PPL);
+    const { at, key } = addDuringSession(app, 'accessory', 'Cable Curl', { permanent: true });
+    app.openAddMovementModal(at.sectionIndex); fillAdd(app, 'Face Pull', { permanent: true });
+    const other = Object.keys(app.session.accessories).find(k => app.isAddedKey(k) && k !== key);
+    fillSets(app.session.accessories[other], 30, 15);
+    app.openAddedModal('accessory', key); app.removeAdded(true);
+    assert.equal(app.session.accessories[key], undefined);
+    assert.equal(app.session.accessories[other].sets[0].weight, '30');
+    assert.ok(!addedNames(app, at.day).includes('Cable Curl'));
+    assert.ok(addedNames(app, at.day).includes('Face Pull'));
+  });
+
+  test('removing from today leaves a Permanent Addition for next time', () => {
+    const app = loadAppWithProgram(PPL);
+    const { day, key } = addDuringSession(app, 'accessory', 'Cable Curl', { permanent: true });
+    app.openAddedModal('accessory', key); app.removeAdded(false);
+    assert.ok(!shownIn(app, 'content').includes('Cable Curl'));
+    assert.ok(addedNames(app, day).includes('Cable Curl'));
+  });
+
+  test('removing logged work asks first, and No keeps it', () => {
+    const app = loadAppWithProgram(PPL);
+    const { key, entry } = addDuringSession(app, 'accessory', 'Cable Curl');
+    fillSets(entry, 40, 12);
+    app.answerConfirm(false);
+    app.openAddedModal('accessory', key); app.removeAdded(false);
+    assert.ok(app.session.accessories[key]);
+  });
+
+  test('editing keeps logged sets, and is today only unless marked permanent', () => {
+    const app = loadAppWithProgram(PPL);
+    const { day, key, entry } = addDuringSession(app, 'accessory', 'Cable Curl', { permanent: true });
+    fillSets(entry, 40, 12);
+    app.openAddedModal('accessory', key); fillAdd(app, 'Hammer Curl', { sets: 4 });
+    assert.equal(app.session.accessories[key].name, 'Hammer Curl');
+    assert.deepEqual(plain(app.session.accessories[key].sets.map(s => s.weight)), ['40', '40', '40', '']);
+    assert.ok(addedNames(app, day).includes('Cable Curl'));
+    app.openAddedModal('accessory', key); fillAdd(app, 'Hammer Curl', { sets: 4, permanent: true });
+    assert.ok(addedNames(app, day).includes('Hammer Curl'));
+    assert.ok(!addedNames(app, day).includes('Cable Curl'));
+  });
+
+  test('a blank name or a bad scheme adds nothing', () => {
+    const app = loadAppWithProgram(PPL);
+    const { at } = addDuringSession(app, 'accessory', '  ');
+    fillAdd(app, 'Cable Curl', { sets: 0 });
+    assert.equal(Object.keys(app.session.accessories).filter(app.isAddedKey).length, 0);
+    assert.ok(at);
+  });
+
+  test('the Summary asks about a day-only Addition; Keep makes it permanent', () => {
+    const app = loadAppWithProgram(PPL);
+    const { day, key } = addDuringSession(app, 'accessory', 'Cable Curl');
+    app.finishSession();
+    const rec = app.getAllSessions()[0];
+    assert.ok(shownIn(app, 'summaryBody').includes('Keep what you added?'));
+    app.promoteAddition(rec.id, key);
+    assert.ok(addedNames(app, day).includes('Cable Curl'));
+    assert.ok(!shownIn(app, 'summaryBody').includes('Keep what you added?'));
+  });
+
+  test('Today only answers for Additions too', () => {
+    const app = loadAppWithProgram(PPL);
+    const { day } = addDuringSession(app, 'accessory', 'Cable Curl');
+    app.finishSession();
+    const rec = app.getAllSessions()[0];
+    app.dismissPromotionPrompt(rec.id);
+    assert.equal(app.undecidedAdditions(rec).length, 0);
+    assert.ok(!addedNames(app, day).includes('Cable Curl'));
+  });
+
+  test('one already permanent is not asked about, before or after it is removed', () => {
+    const app = loadAppWithProgram(PPL);
+    const { day } = addDuringSession(app, 'accessory', 'Cable Curl', { permanent: true });
+    app.finishSession();
+    const rec = app.getAllSessions()[0];
+    assert.equal(app.undecidedAdditions(rec).length, 0);
+    app.removeAdditionHere(app.DAYS.indexOf(day), app.additionRecords(day.id)[0].slot);
+    assert.ok(!addedNames(app, day).includes('Cable Curl'));
+    assert.equal(app.undecidedAdditions(rec).length, 0);
+  });
+
+  test('added from the Program view, with no Session, it is permanent and shown there', () => {
+    const app = loadAppWithProgram(PPL);
+    const at = trainingSection(app, 'accessory');
+    app.openAddToProgram(app.DAYS.indexOf(at.day));
+    app.document.getElementById('addSectionInput').value = String(at.sectionIndex);
+    app.changeAddSection();
+    fillAdd(app, 'Cable <b>Curl');
+    assert.ok(addedNames(app, at.day).includes('Cable <b>Curl'));
+    assert.ok(shownIn(app, 'progBody').includes('Cable &lt;b&gt;Curl'));
+    assert.ok(!shownIn(app, 'progBody').includes('Cable <b>Curl'));
+  });
+
+  test('it stays with its Program, and is inert when its Section is gone', () => {
+    const app = loadAppWithProgram(PPL);
+    const { at, day } = addDuringSession(app, 'accessory', 'Cable Curl', { permanent: true });
+    const titles = plain(at.section.title);
+    at.section.title = 'Renamed';
+    assert.ok(!addedNames(app, day).includes('Cable Curl'));
+    at.section.title = titles;
+    assert.ok(addedNames(app, day).includes('Cable Curl'));
+    app.session = null;
+    app.setProgram(app.clone(app.builtInById(AR7)));
+    app.DAYS.filter(d => !d.isOff).forEach(d => assert.ok(!addedNames(app, d).includes('Cable Curl')));
+  });
+
+  test('damaged storage is ignored', () => {
+    const app = loadAppWithProgram(PPL);
+    const day = trainingSection(app, 'accessory').day;
+    [ '{', '[]', JSON.stringify({ [app.currentProgramId()]: { [day.id]: [null, { slot: 1, name: 'x' }, { slot: 'a' }] } }) ].forEach(v => {
+      app.localStorage.setItem(app.LS_ADDITIONS, v);
+      assert.ok(!addedNames(app, day).includes('x'));
+    });
+  });
+});
